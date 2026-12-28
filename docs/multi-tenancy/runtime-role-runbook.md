@@ -43,7 +43,14 @@ There are two situations; neither drops anything.
 
 **1. Normal rollback: revert the pull request.** Reverting restores the previous `compose.yaml` and the API connects as the owner again, as before. The runtime role stays in the database, unused and harmless. No data or schema changed, so nothing else needs undoing. This was rehearsed on an isolated stack: starting the previous compose file over the same volume brought the API up as the owner and the smoke test passed, and starting the new file again returned it to the runtime role.
 
-**2. Emergency: the API will not start because of the role.** For example a privilege problem the tests did not foresee. The quickest safe step is to keep the restricted role and relax only the check, so the API starts and you can read what is wrong: set `Tenancy__DatabaseRoleCheck: Warn` for the `api` service (a `compose.override.yaml` entry), start it, read the log and `/health`, fix the grant by re-running `db-roles` (`docker compose run --rm db-roles`), then remove the override. Outside the Development environment the API logs that `Warn` is a temporary emergency setting. `Off` is not an option there: the API refuses to start with it.
+**2. Emergency: the API will not start because of the role.** For example a privilege problem the tests did not foresee. The quickest safe step is to keep the restricted role and relax only the check, so the API starts and you can read what is wrong: set `Tenancy__DatabaseRoleCheck: Warn` for the `api` service (a `compose.override.yaml` entry), start it, read the log and `/health`, fix the grant by re-running `db-roles` (`docker compose run --rm db-roles`), then remove the override. Compose runs in Development by default, where this works as written. **Outside Development** (Production, Staging), `Warn` is an emergency exception that must say when it ends, or the API refuses to start:
+
+```yaml
+Tenancy__DatabaseRoleCheck: Warn
+Tenancy__DatabaseRoleCheckWarnUntil: "2026-12-01T12:00:00Z"   # UTC, at most 7 days ahead
+```
+
+While it lasts the API logs an `EMERGENCY` warning at startup and `/health` reports **Degraded** on every probe. When the time passes, `/health` reports **Unhealthy** and the next start is refused, so the exception cannot quietly become the normal configuration. Renewing it is a deliberate new decision. `Off` is never an option outside Development: the API refuses to start with it.
 
 If the **table owner's credentials** must be used for the API in an emergency (set `ConnectionStrings__VehicleRentalDatabase` to the owner string), treat it as a temporary measure with these consequences: the API then runs with the power to change or drop the schema, Row-Level Security (when it exists) would not bind it, and the role check will warn (or refuse in `Enforce`). **Switching the API back to a privileged owner is not a normal or long-term solution.** Undo it as soon as the cause is fixed.
 

@@ -69,7 +69,7 @@ The two passwords are separate secrets. The script reads the role name and passw
 | Mode | Behaviour | Default for |
 |---|---|---|
 | `Off` | no check. **Refused outside the Development environment** (the API will not start) | nothing |
-| `Warn` | logs each problem; `/health` stays ready but says so in its description. Outside Development only as a temporary emergency setting, and logged as one | the Development environment (`dotnet run`) when the setting is absent |
+| `Warn` | logs each problem; `/health` stays ready but says so in its description. Outside Development it is an **emergency exception** only: it must set `Tenancy:DatabaseRoleCheckWarnUntil` (at most 7 days ahead, or the API refuses to start), `/health` reports **Degraded** on every probe while it lasts, and after that time `/health` reports **Unhealthy** and the API will not start | the Development environment (`dotnet run`) when the setting is absent |
 | `Enforce` | the API **refuses to start**; `/health` is unhealthy while the role cannot be confirmed safe | **every other environment** when the setting is absent; Docker Compose and CI set it explicitly |
 
 When the setting is absent, the environment decides (`ASPNETCORE_ENVIRONMENT`): Development gets `Warn`, anything else (Production, Staging, a custom name) gets `Enforce`. A deployment that forgets the setting therefore cannot start as an unsafe role.
@@ -84,6 +84,7 @@ The part of the spike's check that asks "is RLS enabled and forced on the tenant
 |---|---|---|
 | `Tenancy:Enabled` | `false` | master switch for tenant mode |
 | `Tenancy:DatabaseRoleCheck` | not set: `Warn` in Development, `Enforce` elsewhere | `Off` (Development only), `Warn` or `Enforce` |
+| `Tenancy:DatabaseRoleCheckWarnUntil` | not set | required for `Warn` outside Development: when the emergency exception ends (UTC, at most 7 days ahead) |
 | `POSTGRES_APP_USER` | `vehiclerental_app` | runtime role name (Compose) |
 | `POSTGRES_APP_PASSWORD` | none, required | runtime role password (Compose): letters and digits, at least 16 characters |
 

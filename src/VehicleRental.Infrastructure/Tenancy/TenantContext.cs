@@ -33,6 +33,12 @@ public sealed class TenancyOptions
     /// Enforce everywhere else, and refuses Off outside Development (see DatabaseRoleCheckPolicy in the API).
     /// </summary>
     public DatabaseRoleCheckMode? DatabaseRoleCheck { get; set; }
+
+    /// <summary>
+    /// Required for Warn outside Development, which is an emergency exception only: when it ends (UTC, at most 7 days
+    /// ahead). Ignored otherwise. After it, /health reports Unhealthy and the API refuses to start.
+    /// </summary>
+    public DateTimeOffset? DatabaseRoleCheckWarnUntil { get; set; }
 }
 
 /// <summary>

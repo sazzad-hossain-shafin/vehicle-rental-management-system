@@ -190,24 +190,59 @@ public class DatabaseRoleCheckApiTests
     }
 
     [DatabaseFact]
-    public async Task An_explicit_Warn_outside_Development_starts_but_is_logged_as_a_temporary_emergency_setting()
+    public async Task A_dated_emergency_Warn_outside_Development_starts_and_readiness_says_Degraded_on_every_probe()
     {
         (string owner, string _, string role) = await NewDatabaseAsync();
 
         try
         {
-            await using var factory = new ApiFactory(owner, "Production", extraSettings: Warn);
+            var settings = new Dictionary<string, string?>(Warn)
+            {
+                ["Tenancy:DatabaseRoleCheckWarnUntil"] = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
+            };
+
+            await using var factory = new ApiFactory(owner, "Production", extraSettings: settings);
             using HttpClient client = factory.CreateClient();
 
-            JsonElement check = await RoleCheckAsync(client, HttpStatusCode.OK);
+            for (int probe = 0; probe < 2; probe++) // the second probe is served from the role-check cache: still Degraded
+            {
+                var response = await client.GetAsync("/health");
+                JsonElement body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                JsonElement check = body.GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("name").GetString() == "database-role");
 
-            Assert.StartsWith("Warning:", check.GetProperty("description").GetString(), StringComparison.Ordinal);
-            Assert.Contains(factory.Logs, l => l.Contains("temporary emergency setting", StringComparison.Ordinal));
+                Assert.Equal("Degraded", body.GetProperty("status").GetString());
+                Assert.Equal("Degraded", check.GetProperty("status").GetString());
+                Assert.StartsWith("Emergency: the database role check is in Warn mode until", check.GetProperty("description").GetString(), StringComparison.Ordinal);
+                Assert.Contains("not safe", check.GetProperty("description").GetString(), StringComparison.Ordinal);
+            }
+
+            Assert.Contains(factory.Logs, l => l.Contains("EMERGENCY: Tenancy:DatabaseRoleCheck is Warn outside Development", StringComparison.Ordinal));
         }
         finally
         {
             await Cleanup(owner, role);
         }
+    }
+
+    [Theory]
+    [InlineData(null, "must set Tenancy:DatabaseRoleCheckWarnUntil")]   // no end at all
+    [InlineData(-1.0, "ended at")]                                        // an end in the past
+    [InlineData(24.0 * 8, "more than 7 days ahead")]                     // an end too far away
+    public async Task An_undated_expired_or_open_ended_Warn_outside_Development_refuses_to_start(double? hoursFromNow, string expected)
+    {
+        var settings = new Dictionary<string, string?>(Warn);
+
+        if (hoursFromNow is { } hours)
+        {
+            settings["Tenancy:DatabaseRoleCheckWarnUntil"] = DateTimeOffset.UtcNow.AddHours(hours).ToString("O");
+        }
+
+        // An unreachable database is enough: the refusal happens before any database work.
+        await using var factory = new ApiFactory(ApiFactory.UnreachableDatabase, "Production", extraSettings: settings);
+
+        Exception error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(expected, error.ToString(), StringComparison.Ordinal);
     }
 
     [DatabaseFact]
