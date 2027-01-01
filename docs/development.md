@@ -2,7 +2,7 @@
 
 The recommended way to run the project is [Docker Compose](docker.md). Use this page when you want to run the API, console client or tests directly with the .NET SDK.
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) and, to run the API, the console client or the database tests, a PostgreSQL server (the project is developed and tested against PostgreSQL 17).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download), **10.0.405 or a later 10.0.4xx patch** ([global.json](../global.json) refuses anything older; see [which SDK](ci.md#which-sdk)), and, to run the API, the console client or the database tests, a PostgreSQL server (the project is developed and tested against PostgreSQL 17).
 
 ```bash
 dotnet build VehicleRentalManagementSystem.slnx

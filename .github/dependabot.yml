@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Proposes new .NET SDK patch releases in global.json (each one ships the latest .NET runtime security fixes).
+  - package-ecosystem: dotnet-sdk
+    directory: /
+    schedule:
+      interval: weekly
   - package-ecosystem: nuget
     directory: /
     schedule:
