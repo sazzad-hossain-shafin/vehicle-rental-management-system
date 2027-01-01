@@ -94,6 +94,22 @@ public class DatabaseRoleCheckPolicyTests
     }
 
     [Fact]
+    public void The_end_is_an_absolute_instant_whatever_offset_it_is_written_in()
+    {
+        // 2026-11-29 12:00 UTC is 23:00 in Melbourne in summer (+11:00). An end written as 23:30+11:00 is 30 minutes ahead,
+        // not 11 hours ahead: the 7-day limit and the expiry compare instants, never local clock readings.
+        var until = new DateTimeOffset(2026, 11, 29, 23, 30, 0, TimeSpan.FromHours(11));
+
+        DatabaseRoleCheckDecision decision = DatabaseRoleCheckPolicy.Resolve(Options(DatabaseRoleCheckMode.Warn, until), In("Production"), Now);
+
+        Assert.Equal(Now.AddMinutes(30), decision.EmergencyWarnUntil);
+
+        // 22:59:59+11:00 is 11:59:59 UTC, one second before now: already ended, although its local reading looks "later".
+        Assert.Throws<InvalidOperationException>(() =>
+            DatabaseRoleCheckPolicy.Resolve(Options(DatabaseRoleCheckMode.Warn, new DateTimeOffset(2026, 11, 29, 22, 59, 59, TimeSpan.FromHours(11))), In("Production"), Now));
+    }
+
+    [Fact]
     public async Task Readiness_turns_unhealthy_once_the_emergency_has_ended_without_touching_the_database()
     {
         var clock = new FixedTime(Now.AddHours(2));

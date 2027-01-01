@@ -225,6 +225,26 @@ public class DatabaseRoleCheckApiTests
     }
 
     [Theory]
+    [InlineData("next week")]
+    [InlineData("31/12/2026")]
+    [InlineData("")]
+    public async Task An_unreadable_emergency_end_refuses_to_start_instead_of_being_ignored(string value)
+    {
+        var settings = new Dictionary<string, string?>(Warn) { ["Tenancy:DatabaseRoleCheckWarnUntil"] = value };
+
+        // An unreachable database is enough: the refusal happens before any database work.
+        await using var factory = new ApiFactory(ApiFactory.UnreachableDatabase, "Production", extraSettings: settings);
+
+        Exception error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        // Either the value cannot be read at all, or (empty) it counts as missing: never an open-ended emergency.
+        string text = error.ToString();
+        Assert.True(
+            text.Contains("DatabaseRoleCheckWarnUntil", StringComparison.Ordinal),
+            "The refusal must name the setting. Got: " + error.Message);
+    }
+
+    [Theory]
     [InlineData(null, "must set Tenancy:DatabaseRoleCheckWarnUntil")]   // no end at all
     [InlineData(-1.0, "ended at")]                                        // an end in the past
     [InlineData(24.0 * 8, "more than 7 days ahead")]                     // an end too far away
