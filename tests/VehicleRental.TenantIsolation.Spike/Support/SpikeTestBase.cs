@@ -17,7 +17,11 @@ public abstract class SpikeTestBase
     /// </summary>
     protected string AppPool(int maxPoolSize, bool noResetOnClose = false)
     {
-        string extra = $"Application Name=spike-{Guid.NewGuid():N};Minimum Pool Size=0;Maximum Pool Size={maxPoolSize};Timeout=60;Command Timeout=60";
+        // Idle connections close after 10 s (Npgsql's default is 300 s): every test gets fresh pools, and finished tests'
+        // idle connections otherwise pile up and, with other test assemblies running in parallel in CI, exhaust the
+        // PostgreSQL connection slots. Reuse that a test relies on happens within milliseconds.
+        string extra = $"Application Name=spike-{Guid.NewGuid():N};Minimum Pool Size=0;Maximum Pool Size={maxPoolSize};Timeout=60;Command Timeout=60;"
+            + "Connection Idle Lifetime=10;Connection Pruning Interval=2";
 
         if (noResetOnClose)
         {

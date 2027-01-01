@@ -65,6 +65,57 @@ public partial class TestFixtureHygieneTests
         }
     }
 
+    [DatabaseFact]
+    public async Task A_test_pool_closes_its_idle_connections_instead_of_holding_them_for_the_whole_run()
+    {
+        // Finished tests' idle pooled connections are what exhausted CI's connection slots (Npgsql keeps them for 300 s by
+        // default). A test pool must give them back within its idle lifetime, while the fixture (and its database) lives on.
+        var fixture = new TenantTestDatabase { PreviewRls = false };
+        await fixture.InitializeAsync();
+
+        try
+        {
+            string pool = fixture.AppPool(maxPoolSize: 3);
+            string application = new NpgsqlConnectionStringBuilder(pool).ApplicationName!;
+
+            // Three connections open at the same time, then all returned to the pool: three idle connections.
+            var open = new List<NpgsqlConnection>();
+
+            for (int i = 0; i < 3; i++)
+            {
+                var connection = new NpgsqlConnection(pool);
+                await connection.OpenAsync();
+                open.Add(connection);
+            }
+
+            foreach (NpgsqlConnection connection in open)
+            {
+                await connection.DisposeAsync();
+            }
+
+            const string Count = "SELECT count(*) FROM pg_stat_activity WHERE application_name = @name";
+            Assert.Equal(3, await ServerCountAsync(Count, application));
+
+            // Idle lifetime plus a generous margin for the pruning interval and a slow machine.
+            TimeSpan deadline = TimeSpan.FromSeconds(TenantTestDatabase.TestPoolIdleSeconds * 3);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            long remaining;
+
+            do
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                remaining = await ServerCountAsync(Count, application);
+            }
+            while (remaining > 0 && clock.Elapsed < deadline);
+
+            Assert.True(remaining == 0, $"{remaining} idle connection(s) of the test pool were still open after {clock.Elapsed.TotalSeconds:0} s.");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
     [Fact]
     public void No_code_in_this_assembly_clears_every_connection_pool()
     {
