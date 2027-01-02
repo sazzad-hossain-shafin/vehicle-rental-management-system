@@ -10,8 +10,13 @@
 # This touches only CI's disposable service container. It never changes a production or development database setting.
 #
 #   postgres-connection-budget.sh apply <max_connections>   set the budget, restart the container, verify it took effect
-#   postgres-connection-budget.sh watch-start               sample the client connection count every second, in the background
-#   postgres-connection-budget.sh watch-report <budget>     stop sampling; write peak and headroom to the job summary
+#   postgres-connection-budget.sh watch-start               sample client connections every second, in the background
+#   postgres-connection-budget.sh watch-report              stop sampling; write peaks and headroom to the job summary
+#
+# What is measured: client connections, EXCLUDING the monitor's own (one superuser connection per sample), split into
+# all of them and the non-superuser ones. Headroom is reported against the capacity that matters for the runtime-role
+# tests: non-superuser roles can use max_connections - superuser_reserved_connections - reserved_connections, read from
+# the server itself.
 #
 # Needs PG_CONTAINER (the service container id) and PGUSER (the service's superuser).
 set -euo pipefail
@@ -52,7 +57,9 @@ case "${1:-}" in
     rm -f "$samples"
     (
       while true; do
-        sql "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'" >> "$samples" 2> /dev/null || true
+        sql "SELECT count(*) || ',' || count(*) FILTER (WHERE NOT coalesce(r.rolsuper, false))
+             FROM pg_stat_activity a LEFT JOIN pg_roles r ON r.oid = a.usesysid
+             WHERE a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()" >> "$samples" 2> /dev/null || true
         sleep 1
       done
     ) &
@@ -61,8 +68,6 @@ case "${1:-}" in
     ;;
 
   watch-report)
-    budget="${2:?watch-report needs the budget}"
-
     if [[ -f "$pidfile" ]]; then
       kill "$(cat "$pidfile")" 2> /dev/null || true
     fi
@@ -72,24 +77,34 @@ case "${1:-}" in
       exit 0
     fi
 
-    peak="$(sort -n "$samples" | tail -1)"
-    count="$(wc -l < "$samples")"
-    headroom=$((budget - peak))
-    line="Peak PostgreSQL client connections during the tests: ${peak} of ${budget} (headroom ${headroom}, ${count} samples)."
-    echo "$line"
+    # The server's own settings, not assumptions: what non-superuser roles can actually use.
+    max_connections="$(sql "SHOW max_connections")"
+    superuser_reserved="$(sql "SHOW superuser_reserved_connections")"
+    reserved="$(sql "SELECT coalesce(current_setting('reserved_connections', true), '0')")"
+    usable=$((max_connections - superuser_reserved - reserved))
+
+    count="$(grep -c ',' "$samples")"
+    peak_total="$(cut -d, -f1 "$samples" | sort -n | tail -1)"
+    peak_app="$(cut -d, -f2 "$samples" | sort -n | tail -1)"
+    headroom=$((usable - peak_app))
+
+    summary="Database connections during the tests (${count} samples, excluding this monitor's own connection):
+- peak, all roles: ${peak_total} of max_connections ${max_connections}
+- peak, non-superuser roles (the runtime-role tests): ${peak_app} of ${usable} usable (${max_connections} - ${superuser_reserved} superuser-reserved - ${reserved} reserved); headroom ${headroom}"
+    echo "$summary"
 
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-      echo "$line" >> "$GITHUB_STEP_SUMMARY"
+      echo "$summary" >> "$GITHUB_STEP_SUMMARY"
     fi
 
-    # Visible long before it becomes a failure: tests only fail once the budget is actually exhausted.
-    if ((peak * 4 >= budget * 3)); then
-      echo "::warning::Tests used ${peak} of ${budget} database connections (over 75%). Review the test pools before the budget runs out."
+    # Visible long before it becomes a failure: tests only fail once the capacity is actually exhausted.
+    if ((peak_app * 4 >= usable * 3 || peak_total * 4 >= max_connections * 3)); then
+      echo "::warning::Tests used ${peak_app} of ${usable} usable non-superuser connections (${peak_total} of ${max_connections} in all), over 75%. Review the test pools before the capacity runs out."
     fi
     ;;
 
   *)
-    echo "usage: $0 apply <max_connections> | watch-start | watch-report <budget>" >&2
+    echo "usage: $0 apply <max_connections> | watch-start | watch-report" >&2
     exit 2
     ;;
 esac

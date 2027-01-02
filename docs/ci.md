@@ -32,7 +32,12 @@ The test assemblies run in parallel, and so do the test classes inside them. Con
 
 PostgreSQL's default `max_connections` is 100, of which 97 remain for non-superuser roles, and the restricted-runtime-role tests connect as non-superusers. That left only a few connections to spare, and CI failed intermittently with `53300: remaining connection slots are reserved`.
 
-So the job sets the **service container's** `max_connections` to **200**, restarts it, and **fails if the setting did not take effect** (`scripts/ci/postgres-connection-budget.sh`). This is a CI-only test setting; no production or development database is configured by it. The job also samples the connection count every second during the tests and writes the **peak and the headroom to the job summary**. It warns when the tests use more than 75% of the budget, so growth is visible long before it becomes a failure. Limiting test parallelism instead was rejected: it would slow every run and weaken the concurrency coverage, and the measurements show the demand is genuine, short-lived concurrency, not a leak.
+So the job sets the **service container's** `max_connections` to **200**, restarts it, and **fails if the setting did not take effect** (`scripts/ci/postgres-connection-budget.sh`). This is a CI-only test setting; no production or development database is configured by it. The job also samples connections every second during the tests. It excludes the monitor's own connection, and counts all roles and non-superuser roles separately. It then writes to the job summary:
+- **the peak for all roles**, against `max_connections`;
+- **the peak for non-superuser roles**, against the capacity they can actually use: `max_connections - superuser_reserved_connections - reserved_connections`, read from the server;
+- **the remaining headroom**.
+
+It warns when either peak passes 75%, so growth is visible long before it becomes a failure. Limiting test parallelism instead was rejected: it would slow every run and weaken the concurrency coverage, and the measurements show the demand is genuine, short-lived concurrency, not a leak.
 
 Memory stays modest: an idle PostgreSQL backend uses a few MiB, and the measured container peak is recorded in the pull request that introduced the budget.
 

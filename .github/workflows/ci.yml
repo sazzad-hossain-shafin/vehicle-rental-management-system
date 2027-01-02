@@ -125,7 +125,7 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
           PGUSER: ci_user
-        run: bash scripts/ci/postgres-connection-budget.sh watch-report 200
+        run: bash scripts/ci/postgres-connection-budget.sh watch-report
 
       - name: Verify no test was skipped
         if: success() || failure()
