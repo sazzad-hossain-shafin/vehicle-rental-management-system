@@ -43,6 +43,25 @@ So runtime security comes from rebuilding the images and keeping the test machin
 
 The *Build and test* job starts a `postgres:17` service container with a health check and sets `VEHICLERENTAL_TEST_CONNECTION` to it. The credentials are throwaway values that exist only for that container. The database-backed tests create and drop their own uniquely named databases.
 
+### The test database's connection budget
+
+The test assemblies run in parallel, and so do the test classes inside them. Concurrency and isolation tests each use small pools of their own (1 to 8 connections) for the few seconds they run. Measured under CI-like parallelism (December 2026 to January 2027):
+- the server briefly holds **65 to 90 client connections**;
+- almost all are **idle and only seconds old**, which is a burst of short-lived pools, not a leak;
+- no more than about 10 are ever active at once;
+- no connection stays idle longer than 10 s, because test pools close idle connections after 10 s instead of Npgsql's default 300 s.
+
+PostgreSQL's default `max_connections` is 100, of which 97 remain for non-superuser roles, and the restricted-runtime-role tests connect as non-superusers. That left only a few connections to spare, and CI failed intermittently with `53300: remaining connection slots are reserved`.
+
+So the job sets the **service container's** `max_connections` to **200**, restarts it, and **fails if the setting did not take effect** (`scripts/ci/postgres-connection-budget.sh`). This is a CI-only test setting; no production or development database is configured by it. The job also samples connections every second during the tests. It excludes the monitor's own connection, and counts all roles and non-superuser roles separately. It then writes to the job summary:
+- **the peak for all roles**, against `max_connections`;
+- **the peak for non-superuser roles**, against the capacity they can actually use: `max_connections - superuser_reserved_connections - reserved_connections`, read from the server;
+- **the remaining headroom**.
+
+It warns when either peak passes 75%, so growth is visible long before it becomes a failure. Limiting test parallelism instead was rejected: it would slow every run and weaken the concurrency coverage, and the measurements show the demand is genuine, short-lived concurrency, not a leak.
+
+Memory stays modest: an idle PostgreSQL backend uses a few MiB, and the measured container peak is recorded in the pull request that introduced the budget.
+
 Without that variable the database tests are **skipped**, and `dotnet test` still exits successfully. To stop a lost connection from producing a green run, `scripts/ci/check-test-results.py` reads the TRX result files (not console text) and fails if there are no results, fewer result files than test projects, or any test that did not pass, including skipped ones. It does not hard-code a test count. The TRX files are uploaded as the `test-results` artifact.
 
 ## Docker verification

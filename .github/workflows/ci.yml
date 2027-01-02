@@ -91,6 +91,20 @@ jobs:
       - name: Build (Release, warnings are errors)
         run: dotnet build VehicleRentalManagementSystem.slnx -c Release --no-restore -warnaserror
 
+      # The tests run in parallel and briefly need ~65-90 connections (measured; see docs/ci.md). PostgreSQL's default of
+      # 100 leaves 97 for non-superuser roles, too little headroom. This sets the disposable service container only.
+      - name: Give the test database its connection budget
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PGUSER: ci_user
+        run: bash scripts/ci/postgres-connection-budget.sh apply 200
+
+      - name: Start recording database connections
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PGUSER: ci_user
+        run: bash scripts/ci/postgres-connection-budget.sh watch-start
+
       - name: Test
         run: >-
           dotnet test VehicleRentalManagementSystem.slnx -c Release --no-build
@@ -107,6 +121,13 @@ jobs:
           for project in tests/VehicleRental.Infrastructure.IntegrationTests tests/VehicleRental.Api.Tests; do
             dotnet test "$project" -c Release --no-build --filter "$filter" --logger "trx;LogFilePrefix=runtime-role" --results-directory TestResultsRuntimeRole
           done
+
+      - name: Report peak database connections
+        if: always()
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PGUSER: ci_user
+        run: bash scripts/ci/postgres-connection-budget.sh watch-report
 
       - name: Verify no test was skipped
         if: success() || failure()

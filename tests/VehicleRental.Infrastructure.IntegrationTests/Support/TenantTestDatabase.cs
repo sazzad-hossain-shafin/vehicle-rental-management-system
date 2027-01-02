@@ -92,11 +92,23 @@ public class TenantTestDatabase : IAsyncLifetime
         return _pools.Track(string.IsNullOrEmpty(extra) ? text : text + ";" + extra);
     }
 
-    /// <summary>A connection string with its own pool (the pool is keyed by the string, so a unique name gives each test one).</summary>
+    /// <summary>
+    /// A connection string with its own pool (the pool is keyed by the string, so a unique name gives each test one).
+    /// Idle connections are closed after <see cref="TestPoolIdleSeconds"/>: every test gets fresh pools, and with Npgsql's
+    /// default of 300 s the finished tests' idle connections piled up until the class fixture was disposed, which is what
+    /// exhausted CI's PostgreSQL connection slots. Reuse that a test relies on happens within milliseconds.
+    /// </summary>
     public string AppPool(int maxPoolSize, bool noResetOnClose = false) =>
         AppConnectionString(
-            $"Application Name=t-{Guid.NewGuid():N};Minimum Pool Size=0;Maximum Pool Size={maxPoolSize};Timeout=60;Command Timeout=60"
+            $"Application Name=t-{Guid.NewGuid():N};Minimum Pool Size=0;Maximum Pool Size={maxPoolSize};Timeout=60;Command Timeout=60;"
+            + $"Connection Idle Lifetime={TestPoolIdleSeconds};Connection Pruning Interval={TestPoolPruningSeconds}"
             + (noResetOnClose ? ";No Reset On Close=true" : ""));
+
+    /// <summary>How long a test pool keeps an idle connection open.</summary>
+    public const int TestPoolIdleSeconds = 10;
+
+    /// <summary>How often a test pool looks for idle connections to close.</summary>
+    public const int TestPoolPruningSeconds = 2;
 
     /// <summary>Runs the provisioning SQL (the single source Compose also runs) as the owner, with the given inputs.</summary>
     public async Task ProvisionRuntimeRoleAsync(string appUser, string appPassword, string? ownerConnectionString = null)
