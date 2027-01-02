@@ -25,7 +25,11 @@ All jobs run on `ubuntu-latest` with a timeout. Actions are pinned to full commi
 - **The minimum is a security release.** 10.0.405 is the SDK that shipped with .NET 10.0.16 (December 2026). An older SDK is refused, so nobody builds or tests with a toolchain below that patch level.
 - **Newer patches in the same feature band are used automatically** (10.0.406 and later). `latestPatch` picks the highest installed 10.0.4xx, and in CI `setup-dotnet` installs the highest 10.0.4xx available. Nobody is held back on an old patch, and security patches arrive without an edit.
 - **A new feature band is a deliberate change** (for example 10.0.5xx), made in a pull request that updates `global.json`. It is not picked up silently. That keeps CI and developer machines on the same compiler and MSBuild feature set, so builds are reproducible across them.
-- **Dependabot** (`dotnet-sdk`) is configured to propose SDK updates to `global.json`. Check the proposed version and band before merging. Its behaviour with `latestPatch` is documented by GitHub only in general terms and has not been observed here yet.
+- **Dependabot** (`dotnet-sdk`, weekly) is configured to propose SDK **version updates** to `global.json`. According to GitHub's ecosystem table (January 2027):
+  - the ecosystem supports version updates (.NET Core 3.1 and later), **but not security updates**. A new SDK security release therefore arrives as an ordinary weekly version-update pull request, not as a Dependabot security alert;
+  - GitHub does not document which `global.json` fields it changes or how it treats `rollForward`.
+
+  Check each proposal's version and feature band before merging. Its behaviour here has not been observed yet.
 
 When Microsoft ends support for the 4xx band, move `global.json` to the current supported band. .NET 10's supported bands are listed in its [release metadata](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json). The December 2026 release shipped 10.0.405 and 10.0.116.
 
@@ -34,6 +38,7 @@ When Microsoft ends support for the 4xx band, move `global.json` to the current 
 The SDK in `global.json` decides what **builds and tests** the code on a developer machine and in CI. It does **not** decide what runs in production:
 
 - **The API image** runs on `mcr.microsoft.com/dotnet/aspnet:10.0`. The floating `10.0` tag moves to each patch release, so a rebuilt image gets the latest .NET runtime fixes. The Docker build uses `sdk:10.0` for compiling and never reads `global.json`, which is not in the build context.
+- **A remaining difference, accepted for now:** `sdk:10.0` follows Microsoft's newest 10.0 SDK. When a new feature band ships (10.0.5xx), Docker builds move to it before `global.json` does, so the image can be compiled by a newer SDK than the one CI tests with. The runtime is unaffected. Both stay on .NET 10 and take its patches. If that gap matters later, pin the build stage to a band-specific tag, or copy `global.json` into the build context. Either is a separate change.
 - **The migration bundle** is self-contained. It carries the runtime that `sdk:10.0` provides at image build time.
 - **Tests** run on the runtime installed with the SDK. SDK 10.0.405 installs .NET 10.0.16, and a test host rolls forward to the latest installed 10.0 patch.
 
