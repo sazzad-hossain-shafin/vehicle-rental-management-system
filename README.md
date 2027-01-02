@@ -131,7 +131,7 @@ The Docker setup is for local development: it serves plain HTTP on `127.0.0.1` a
 
 ### Without Docker
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and, to run the API or the database tests, a PostgreSQL server.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), 10.0.405 or a later 10.0.4xx patch (see [global.json](global.json)), and, to run the API or the database tests, a PostgreSQL server.
 
 ```bash
 dotnet build VehicleRentalManagementSystem.slnx
